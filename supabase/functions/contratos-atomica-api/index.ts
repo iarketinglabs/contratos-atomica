@@ -182,9 +182,21 @@ Deno.serve(async (request) => {
   if (!isAllowedOrigin(origin)) return jsonResponse({ error: "origin_not_allowed" }, 403, headers);
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
 
-  const { data: context, error } = await createSupabaseContext(request, { auth: "user" });
+  const { data: context, error } = await createSupabaseContext(request, { auth: "none" });
   if (error || !context) {
     return jsonResponse({ error: "authentication_required" }, error?.status ?? 401, headers);
   }
-  return handleAuthenticatedRequest(request, { supabaseAdmin: context.supabaseAdmin, userClaims: context.userClaims });
+
+  const authorization = request.headers.get("authorization") ?? "";
+  const tokenMatch = /^Bearer\s+(.+)$/i.exec(authorization);
+  if (!tokenMatch) return jsonResponse({ error: "authentication_required" }, 401, headers);
+
+  // Auth.getUser validates the session against Supabase Auth and supports legacy symmetric JWTs.
+  const { data: authData, error: authError } = await context.supabase.auth.getUser(tokenMatch[1]);
+  if (authError || !authData.user) return jsonResponse({ error: "authentication_required" }, 401, headers);
+
+  return handleAuthenticatedRequest(request, {
+    supabaseAdmin: context.supabaseAdmin,
+    userClaims: { id: authData.user.id, email: authData.user.email },
+  });
 });

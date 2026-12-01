@@ -26,7 +26,7 @@ A primeira conta da lista CONTRATOS_ATOMICA_LOGIN é usada para executar o seed 
 
 No Supabase Dashboard do projeto configurado, adicione o segredo de Edge Functions CONTRATOS_ATOMICA_LOGIN com o mesmo JSON da variável local. O runtime falha fechado se a allowlist não contiver exatamente dois emails. CONTRATOS_ATOMICA_SENHA não é necessária no runtime da função.
 
-A função contratos-atomica-api usa createSupabaseContext para validar o JWT de utilizador. Por isso, a configuração de deploy desativa a verificação de gateway verify_jwt e mantém a autenticação estrita no código da função; preflight CORS não exige sessão. Não remover essa validação do handler.
+A função contratos-atomica-api cria o contexto de serviço com createSupabaseContext em modo none e valida o Bearer JWT com supabase.auth.getUser() antes de verificar a allowlist. Essa validação no Auth também suporta os JWTs HS256 legados deste projeto, que não aparecem no JWKS. Por isso, a configuração de deploy desativa a verificação de gateway verify_jwt e mantém a autenticação estrita no código da função; preflight CORS não exige sessão. Não remover essa validação do handler nem voltar a depender de verificação JWKS sem migrar as chaves de assinatura.
 
 ## Importar as duas minutas iniciais
 
