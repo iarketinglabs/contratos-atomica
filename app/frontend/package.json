@@ -8,7 +8,7 @@
                     "typecheck":  "tsc --noEmit",
                     "build":  "vite build",
                     "preview":  "vite preview",
-                    "seed:check":  "node scripts/seed-initial.mjs --check",
+                    "seed:check":  "node --env-file-if-exists=.env.local scripts/seed-initial.mjs --check",
                     "seed:initial":  "node --env-file=.env.local scripts/seed-initial.mjs"
                 },
     "dependencies":  {

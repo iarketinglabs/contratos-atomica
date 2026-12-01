@@ -29,7 +29,7 @@ import AuditFlow from "./components/AuditFlow";
 import CompareDialog from "./components/CompareDialog";
 import MarkdownReader from "./components/MarkdownReader";
 import { ParticleField } from "./components/particle-field";
-import { getEncryptedHistory, listEncryptedDocuments, saveEncryptedDocument } from "./lib/api";
+import { DocumentConflictError, getEncryptedHistory, listEncryptedDocuments, saveEncryptedDocument } from "./lib/api";
 import { decryptDocument, encryptDocument } from "./lib/crypto";
 import {
   collectHeadings,
@@ -38,6 +38,7 @@ import {
   kindLabels,
   makeEvent,
   makeSnapshot,
+  rebaseAuditEvents,
   statusLabels,
 } from "./lib/format";
 import type {
@@ -63,8 +64,10 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
   const [draft, setDraft] = useState<PrivateDocument | null>(null);
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [vaultReady, setVaultReady] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [hasConflict, setHasConflict] = useState(false);
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<DocumentKind | "todos">("todos");
   const [statusFilter, setStatusFilter] = useState<DocumentStatus | "todos">("todos");
@@ -108,21 +111,30 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
 
   const refreshDocuments = useCallback(async () => {
     setLoading(true);
+    setVaultReady(false);
     setError("");
     try {
       const response = await listEncryptedDocuments();
-      const decrypted = await Promise.all(response.documents.map(async (record) => ({
+      const results = await Promise.allSettled(response.documents.map(async (record) => ({
         ...(await decryptDocument(record.encryptedPayload, vaultKey)),
         documentId: record.documentId,
+        revision: record.revision,
       })));
+      const decrypted = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+      const allOpened = decrypted.length === response.documents.length;
       setDocuments(decrypted);
+      setVaultReady(allOpened);
+      if (!allOpened) setError("Um ou mais documentos não puderam ser abertos. A edição e a gravação ficam bloqueadas até confirmar a palavra-passe correta.");
       setActiveId((previous) => previous && decrypted.some((document) => document.documentId === previous)
         ? previous
         : decrypted[0]?.documentId ?? null);
+      return allOpened;
     } catch (loadError) {
+      setVaultReady(false);
       setError(loadError instanceof Error && loadError.message === "Não foi possível carregar o catálogo."
         ? loadError.message
-        : "Não foi possível abrir o catálogo cifrado. Confirme a palavra-passe e tente atualizar.");
+        : "Não foi possível abrir o catálogo cifrado. Atualize para tentar novamente ou termine a sessão.");
+      return false;
     } finally {
       setLoading(false);
     }
@@ -178,28 +190,30 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
   const measureConnectors = useCallback(() => {
     const layout = layoutRef.current;
     const reader = readerPanelRef.current;
-    if (!layout || !reader || editing || window.matchMedia("(max-width: 1080px)").matches) {
+    if (!layout || !reader || editing || window.matchMedia("(max-width: 780px)").matches) {
       setConnectors([]);
       return;
     }
     const layoutRect = layout.getBoundingClientRect();
     const next: Array<{ id: string; path: string }> = [];
     for (const event of activeEvents) {
-      if (!event.anchorLine) continue;
-      const marker = readerRef.current?.querySelector<HTMLElement>(`[data-annotation-anchor="${event.anchorLine}"]`);
+      const markers = Array.from(readerRef.current?.querySelectorAll<HTMLElement>("[data-annotation-event-ids]") ?? [])
+        .filter((marker) => marker.dataset.annotationEventIds?.split(" ").includes(event.eventId));
       const card = layout.querySelector<HTMLElement>(`.audit-panel [data-audit-card="${event.eventId}"]`);
-      if (!marker || !card || card.getClientRects().length === 0) continue;
-      const markerRect = marker.getBoundingClientRect();
+      if (!markers.length || !card || card.getClientRects().length === 0) continue;
       const cardRect = card.getBoundingClientRect();
-      const sourceY = markerRect.top + markerRect.height / 2 - layoutRect.top;
       const targetY = cardRect.top + cardRect.height / 2 - layoutRect.top;
-      const startX = Math.min(markerRect.right - layoutRect.left + 4, cardRect.left - layoutRect.left - 10);
       const endX = cardRect.left - layoutRect.left;
-      if (endX <= startX) continue;
-      const bend = Math.max(12, (endX - startX) * 0.48);
-      next.push({
-        id: event.eventId,
-        path: `M ${startX} ${sourceY} C ${startX + bend} ${sourceY}, ${endX - bend} ${targetY}, ${endX} ${targetY}`,
+      markers.forEach((marker, index) => {
+        const markerRect = marker.getBoundingClientRect();
+        const sourceY = markerRect.top + markerRect.height / 2 - layoutRect.top;
+        const startX = Math.min(markerRect.right - layoutRect.left + 4, endX - 10);
+        if (endX <= startX) return;
+        const bend = Math.max(12, (endX - startX) * 0.48);
+        next.push({
+          id: `${event.eventId}-${index}`,
+          path: `M ${startX} ${sourceY} C ${startX + bend} ${sourceY}, ${endX - bend} ${targetY}, ${endX} ${targetY}`,
+        });
       });
     }
     setConnectors(next);
@@ -220,12 +234,16 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
   }, [measureConnectors, anchorPositions, activeId, currentContent?.markdown]);
 
   function chooseDocument(document: AppDocument) {
+    if (hasConflict) {
+      setError("Resolva o conflito de gravação e recarregue este documento antes de abrir outro.");
+      return;
+    }
     setActiveId(document.documentId);
     setSidebarOpen(false);
   }
 
   function startEditing() {
-    if (!activeDocument) return;
+    if (!activeDocument || !vaultReady) return;
     setDraft({
       schemaVersion: activeDocument.schemaVersion,
       name: activeDocument.name,
@@ -243,6 +261,10 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
   }
 
   function cancelEditing() {
+    if (hasConflict) {
+      void discardDraftAndReload();
+      return;
+    }
     if (activeDocument?.localOnly) {
       const remaining = documents.filter((document) => document.documentId !== activeDocument.documentId);
       setDocuments(remaining);
@@ -254,31 +276,40 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
   }
 
   async function saveDraft() {
-    if (!activeDocument || !draft || (!activeDocument.localOnly && !isDocumentChanged(activeDocument, draft))) return;
+    if (!vaultReady || !activeDocument || !draft || (!activeDocument.localOnly && !isDocumentChanged(activeDocument, draft))) return;
     setSaving(true);
     setError("");
     try {
       const before = activeDocument.localOnly ? null : makeSnapshot(activeDocument);
       const after = makeSnapshot(draft);
       const event = makeEvent(before, after, actor, changeSummary);
+      const priorAudit = activeDocument.localOnly
+        ? []
+        : rebaseAuditEvents(activeDocument.audit, before?.markdown ?? "", after.markdown);
       const savedDocument: PrivateDocument = {
         ...draft,
         schemaVersion: 1,
         createdAt: activeDocument.createdAt,
         updatedAt: event.createdAt,
         updatedBy: actor,
-        audit: [...(activeDocument.localOnly ? [] : activeDocument.audit), event],
+        audit: [...priorAudit, event],
       };
       const encryptedPayload = await encryptDocument(savedDocument, vaultKey);
-      await saveEncryptedDocument(activeDocument.documentId, encryptedPayload);
-      const appDocument: AppDocument = { ...savedDocument, documentId: activeDocument.documentId };
+      const response = await saveEncryptedDocument(activeDocument.documentId, encryptedPayload, activeDocument.revision);
+      const appDocument: AppDocument = { ...savedDocument, documentId: activeDocument.documentId, revision: response.revision };
       setDocuments((current) => current.map((document) => document.documentId === appDocument.documentId ? appDocument : document));
       setDraft(null);
       setEditing(false);
       setChangeSummary("");
+      setHasConflict(false);
       setError("");
     } catch (saveError) {
-      setError(saveError instanceof Error ? saveError.message : "Não foi possível guardar a versão cifrada.");
+      if (saveError instanceof DocumentConflictError) {
+        setHasConflict(true);
+        setError(`${saveError.message} Descarte o rascunho e carregue a versão mais recente antes de continuar.`);
+      } else {
+        setError(saveError instanceof Error ? saveError.message : "Não foi possível guardar a versão cifrada.");
+      }
     } finally {
       setSaving(false);
     }
@@ -287,7 +318,7 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
   async function handleImport(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file) return;
+    if (!file || !vaultReady || hasConflict) return;
     const extension = file.name.split(".").pop()?.toLowerCase();
     if (!extension || !["md", "txt", "docx"].includes(extension)) {
       setError("Formato não suportado. Importe um ficheiro .md, .txt ou .docx.");
@@ -318,6 +349,7 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
         updatedAt: now,
         updatedBy: actor,
         audit: [],
+        revision: 0,
         localOnly: true,
       };
       setDocuments((current) => [document, ...current]);
@@ -363,6 +395,7 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
   }
 
   function createBlankDocument() {
+    if (!vaultReady || hasConflict) return;
     const now = new Date().toISOString();
     const document: AppDocument = {
       documentId: crypto.randomUUID(),
@@ -376,6 +409,7 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
       updatedAt: now,
       updatedBy: actor,
       audit: [],
+      revision: 0,
       localOnly: true,
     };
     setDocuments((current) => [document, ...current]);
@@ -384,6 +418,20 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
     setEditing(true);
     setChangeSummary("Criação do documento");
     setSidebarOpen(false);
+  }
+
+  async function discardDraftAndReload() {
+    const refreshed = await refreshDocuments();
+    if (refreshed) {
+      setDraft(null);
+      setEditing(false);
+      setChangeSummary("");
+      setHasConflict(false);
+      setError("");
+    } else {
+      setHasConflict(true);
+      setError("Não foi possível carregar a versão mais recente. O seu rascunho continua aberto; tente recarregar novamente.");
+    }
   }
 
   function openComparison(eventId: string) {
@@ -428,7 +476,7 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
               <span className="section-index">01 / DOCUMENTOS</span>
               <h1>Biblioteca</h1>
             </div>
-            <button type="button" className="add-document-button" aria-label="Criar documento" title="Criar documento vazio" onClick={createBlankDocument}><Plus size={17} /></button>
+            <button type="button" className="add-document-button" aria-label="Criar documento" title="Criar documento vazio" onClick={createBlankDocument} disabled={!vaultReady || hasConflict}><Plus size={17} /></button>
           </div>
 
           <label className="search-box">
@@ -517,41 +565,44 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
               <span>Biblioteca</span><ChevronRight size={13} /><strong>{documentView?.name || "Visão geral"}</strong>
             </div>
             <div className="toolbar-actions">
-              {activeDocument && !editing && (
+              {activeDocument && vaultReady && !editing && (
                 <>
                   <button type="button" className="secondary-button history-button" onClick={() => void openHistory()}><History size={15} />Histórico</button>
                   <button type="button" className="primary-button edit-button" onClick={startEditing}><Pencil size={14} />Editar documento</button>
                 </>
               )}
-              {activeDocument && editing && (
+              {activeDocument && vaultReady && editing && (
                 <>
-                  <button type="button" className="secondary-button" onClick={cancelEditing} disabled={saving}>Cancelar</button>
-                  <button type="button" className="primary-button save-button" onClick={() => void saveDraft()} disabled={saving || !draft || (!activeDocument.localOnly && !isDirty)}>
+                  <button type="button" className="secondary-button" onClick={cancelEditing} disabled={saving}>{hasConflict ? "Descartar e recarregar" : "Cancelar"}</button>
+                  <button type="button" className="primary-button save-button" onClick={() => void saveDraft()} disabled={saving || hasConflict || !draft || (!activeDocument.localOnly && !isDirty)}>
                     {saving ? <span className="button-spinner" /> : <Check size={15} />}{saving ? "A cifrar e guardar…" : "Guardar versão"}
                   </button>
                 </>
               )}
-              {activeDocument && <button type="button" className="icon-button mobile-toolbar-more" aria-label="Mais ações" onClick={() => setMobileToolsOpen((open) => !open)}><MoreHorizontal size={17} /></button>}
+              {activeDocument && vaultReady && <button type="button" className="icon-button mobile-toolbar-more" aria-label="Mais ações" onClick={() => setMobileToolsOpen((open) => !open)}><MoreHorizontal size={17} /></button>}
             </div>
           </div>
 
-          {mobileToolsOpen && activeDocument && (
+          {mobileToolsOpen && activeDocument && vaultReady && (
             <div className="mobile-tools-menu">
               {!editing ? <button type="button" onClick={startEditing}><Pencil size={14} />Editar documento</button> : null}
               <button type="button" onClick={() => void openHistory()}><History size={14} />Histórico</button>
-              {editing ? <button type="button" onClick={cancelEditing}><X size={14} />Cancelar edição</button> : null}
-              {editing ? <button type="button" onClick={() => void saveDraft()} disabled={saving}><Check size={14} />Guardar versão</button> : null}
+              {editing ? <button type="button" onClick={cancelEditing}><X size={14} />{hasConflict ? "Descartar e recarregar" : "Cancelar edição"}</button> : null}
+              {editing ? <button type="button" onClick={() => void saveDraft()} disabled={saving || hasConflict}><Check size={14} />Guardar versão</button> : null}
             </div>
           )}
 
-          {error && <div className="workspace-alert" role="alert"><span>{error}</span><button type="button" aria-label="Fechar aviso" onClick={() => setError("")}><X size={14} /></button></div>}
+          {error && <div className="workspace-alert" role="alert"><span>{error}</span>{hasConflict ? <button type="button" className="workspace-alert-action" onClick={() => void discardDraftAndReload()} disabled={loading}>Descartar rascunho e recarregar</button> : !vaultReady ? <button type="button" className="workspace-alert-action" onClick={() => void refreshDocuments()} disabled={loading}>Tentar novamente</button> : <button type="button" aria-label="Fechar aviso" onClick={() => setError("")}><X size={14} /></button>}</div>}
 
           {loading && documents.length === 0 ? (
             <div className="workspace-loading"><span className="loading-orbit" /><strong>A abrir a biblioteca cifrada</strong><span>Os metadados só são lidos depois da desencriptação neste navegador.</span></div>
+          ) : !vaultReady && documents.length === 0 ? (
+            <VaultUnavailable onRetry={() => void refreshDocuments()} onSignOut={onSignOut} loading={loading} />
           ) : !activeDocument || !documentView ? (
-            <EmptyWorkspace onImport={() => importInputRef.current?.click()} onCreate={createBlankDocument} />
+            <EmptyWorkspace onImport={() => importInputRef.current?.click()} onCreate={createBlankDocument} disabled={!vaultReady} />
           ) : (
             <div className="document-stage">
+              {!vaultReady && <div className="read-only-notice"><LockKeyhole size={14} /><span>Leitura apenas: confirme que todos os documentos foram abertos antes de editar ou importar.</span></div>}
               <div className="document-intro">
                 <div className="document-kicker"><span>{kindLabels[documentView.kind].toUpperCase()}</span><i />{statusLabels[documentView.status].toUpperCase()}</div>
                 <div className="document-title-row">
@@ -576,22 +627,22 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
                       <div className="editor-form-head"><Pencil size={15} />MODO DE EDIÇÃO <span>As alterações são cifradas antes de guardar.</span></div>
                       <label className="editor-field editor-name-field">
                         <span>Nome do documento</span>
-                        <input value={draft.name} onChange={(inputEvent) => setDraft({ ...draft, name: inputEvent.target.value })} maxLength={180} />
+                        <input value={draft.name} onChange={(inputEvent) => setDraft({ ...draft, name: inputEvent.target.value })} maxLength={180} disabled={!vaultReady} />
                       </label>
                       <label className="editor-field">
                         <span>Descrição</span>
-                        <input value={draft.description} onChange={(inputEvent) => setDraft({ ...draft, description: inputEvent.target.value })} maxLength={360} placeholder="Contexto breve para a biblioteca" />
+                        <input value={draft.description} onChange={(inputEvent) => setDraft({ ...draft, description: inputEvent.target.value })} maxLength={360} placeholder="Contexto breve para a biblioteca" disabled={!vaultReady} />
                       </label>
                       <div className="editor-select-grid">
                         <label className="editor-field">
                           <span>Tipo</span>
-                          <select value={draft.kind} onChange={(inputEvent) => setDraft({ ...draft, kind: inputEvent.target.value as DocumentKind })}>
+                          <select value={draft.kind} onChange={(inputEvent) => setDraft({ ...draft, kind: inputEvent.target.value as DocumentKind })} disabled={!vaultReady}>
                             {kindOptions.map((kind) => <option value={kind} key={kind}>{kindLabels[kind]}</option>)}
                           </select>
                         </label>
                         <label className="editor-field">
                           <span>Estado</span>
-                          <select value={draft.status} onChange={(inputEvent) => setDraft({ ...draft, status: inputEvent.target.value as DocumentStatus })}>
+                          <select value={draft.status} onChange={(inputEvent) => setDraft({ ...draft, status: inputEvent.target.value as DocumentStatus })} disabled={!vaultReady}>
                             {statusOptions.map((status) => <option value={status} key={status}>{statusLabels[status]}</option>)}
                           </select>
                         </label>
@@ -602,12 +653,13 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
                         value={draft.markdown}
                         onChange={(inputEvent) => setDraft({ ...draft, markdown: inputEvent.target.value })}
                         spellCheck
+                        disabled={!vaultReady}
                         aria-label="Editar conteúdo Markdown"
                         placeholder="# Título do documento&#10;&#10;Escreva ou cole o conteúdo neste espaço."
                       />
                       <label className="editor-field change-summary-field">
                         <span>Nota desta alteração <small>opcional</small></span>
-                        <input value={changeSummary} onChange={(inputEvent) => setChangeSummary(inputEvent.target.value)} maxLength={240} placeholder="Descreva brevemente a revisão" />
+                        <input value={changeSummary} onChange={(inputEvent) => setChangeSummary(inputEvent.target.value)} maxLength={240} placeholder="Descreva brevemente a revisão" disabled={!vaultReady} />
                       </label>
                     </div>
                   ) : (
@@ -688,14 +740,14 @@ export default function Workspace({ session, vaultKey, onSignOut }: WorkspacePro
         </div>
       )}
 
-      <div className="import-float-wrap">
+      {vaultReady && !hasConflict && <div className="import-float-wrap">
         <button type="button" className="import-float" onClick={() => importInputRef.current?.click()}><FilePlus2 size={15} /><span>Importar ficheiro</span><ArrowUpRight size={13} /></button>
-      </div>
+      </div>}
     </div>
   );
 }
 
-function EmptyWorkspace({ onImport, onCreate }: { onImport: () => void; onCreate: () => void }) {
+function EmptyWorkspace({ onImport, onCreate, disabled }: { onImport: () => void; onCreate: () => void; disabled: boolean }) {
   return (
     <div className="empty-workspace">
       <div className="empty-workspace-mark"><FileText size={24} /></div>
@@ -703,10 +755,25 @@ function EmptyWorkspace({ onImport, onCreate }: { onImport: () => void; onCreate
       <h2>Um lugar claro para<br />cada revisão.</h2>
       <p>Importe um documento para começar a acompanhar versões, alterações e decisões numa trilha única.</p>
       <div className="empty-workspace-actions">
-        <button type="button" className="primary-button" onClick={onImport}><ArrowDownToLine size={15} />Importar documento</button>
-        <button type="button" className="secondary-button" onClick={onCreate}><Plus size={15} />Criar vazio</button>
+        <button type="button" className="primary-button" onClick={onImport} disabled={disabled}><ArrowDownToLine size={15} />Importar documento</button>
+        <button type="button" className="secondary-button" onClick={onCreate} disabled={disabled}><Plus size={15} />Criar vazio</button>
       </div>
       <div className="empty-format-note"><span>.MD</span><span>.TXT</span><span>.DOCX</span><i />O conteúdo só é cifrado ao guardar uma versão.
+      </div>
+    </div>
+  );
+}
+
+function VaultUnavailable({ onRetry, onSignOut, loading }: { onRetry: () => void; onSignOut: () => void; loading: boolean }) {
+  return (
+    <div className="empty-workspace vault-unavailable">
+      <div className="empty-workspace-mark"><LockKeyhole size={23} /></div>
+      <div className="eyebrow">BIBLIOTECA BLOQUEADA</div>
+      <h2>Não foi possível<br />abrir os documentos.</h2>
+      <p>Confirme a palavra-passe usada na biblioteca cifrada. Os documentos permanecem intactos e nenhuma edição está disponível até a abertura ser concluída.</p>
+      <div className="empty-workspace-actions">
+        <button type="button" className="primary-button" onClick={onRetry} disabled={loading}>{loading ? "A tentar…" : "Tentar novamente"}</button>
+        <button type="button" className="secondary-button" onClick={onSignOut}>Terminar sessão</button>
       </div>
     </div>
   );

@@ -38,15 +38,25 @@ export default function AuditFlow({ events, anchorPositions, onSelect, compact =
   }, [orderedEvents, anchorPositions, cardHeights]);
 
   useLayoutEffect(() => {
-    const measured: Record<string, number> = {};
-    for (const event of orderedEvents) {
-      const card = cardRefs.current.get(event.eventId);
-      if (card) measured[event.eventId] = Math.ceil(card.getBoundingClientRect().height);
-    }
-    setCardHeights((current) => {
-      const changed = Object.entries(measured).some(([id, height]) => current[id] !== height);
-      return changed ? { ...current, ...measured } : current;
-    });
+    const measure = () => {
+      const measured: Record<string, number> = {};
+      for (const event of orderedEvents) {
+        const card = cardRefs.current.get(event.eventId);
+        if (card) measured[event.eventId] = Math.ceil(card.getBoundingClientRect().height);
+      }
+      setCardHeights((current) => {
+        const changed = Object.entries(measured).some(([id, height]) => current[id] !== height);
+        return changed ? { ...current, ...measured } : current;
+      });
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    for (const card of cardRefs.current.values()) observer?.observe(card);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
   }, [orderedEvents, compact]);
 
   if (events.length === 0) {

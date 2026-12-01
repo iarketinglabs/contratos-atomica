@@ -77,9 +77,19 @@ export default function App() {
     const secret = password;
     setPassword("");
     try {
+      const currentSession = session;
+      if (!supabase || !currentSession?.user.email) throw new Error("Sessão inválida.");
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: currentSession.user.email,
+        password: secret,
+      });
+      if (error || !data.session || data.user.id !== currentSession.user.id) {
+        throw new Error("Credenciais inválidas.");
+      }
+      setSession(data.session);
       await activateVault(secret);
     } catch {
-      setMessage("Não foi possível derivar a chave. Confirme a palavra-passe da sua conta.");
+      setMessage("Não foi possível desbloquear a biblioteca. Confirme a palavra-passe da conta e tente novamente.");
     } finally {
       setBusy(false);
     }
@@ -283,10 +293,10 @@ function AuthPage({
                 onChange={(event) => onPasswordChange(event.target.value)}
                 placeholder="••••••••••••"
                 required
-                minLength={1}
+                minLength={32}
               />
               <span className="field-helper">
-                {isUnlock ? "Usada apenas em memória para abrir o conteúdo cifrado." : "A senha não é guardada pela aplicação."}
+                {isUnlock ? "32 caracteres ou mais; usada apenas em memória para abrir o conteúdo cifrado." : "Use 32 caracteres ou mais. A palavra-passe não é guardada pela aplicação."}
               </span>
             </label>
             {message && <div className="form-alert" role="alert">{message}</div>}

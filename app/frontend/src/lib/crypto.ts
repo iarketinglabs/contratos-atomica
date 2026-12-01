@@ -24,6 +24,9 @@ function fromBase64(value: string): Uint8Array<ArrayBuffer> {
 
 export async function deriveVaultKey(password: string): Promise<CryptoKey> {
   if (!password) throw new Error("Introduza a palavra-passe para desbloquear os documentos.");
+  if (password.length < 32) {
+    throw new Error("A palavra-passe da biblioteca precisa de ter pelo menos 32 caracteres.");
+  }
 
   const material = await crypto.subtle.importKey(
     "raw",

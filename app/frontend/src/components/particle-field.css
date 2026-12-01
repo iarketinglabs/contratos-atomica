@@ -49,16 +49,7 @@
   z-index: 2;
 }
 
-/* ── prefers-reduced-motion ────────────────────────────────────────────────────
-   Confirmado nos 2 projetos reais que usam este componente (LP Portefólio
-   Pedro Armbrust, Homepage atomica.marketing): o guard de reduced-motion
-   esconde o palco inteiro por CSS — não existe um breakpoint de largura
-   separado removendo só o backdrop-filter em mobile (uma versão anterior
-   deste arquivo tinha essa regra em @media (max-width: 768px), mas nenhum
-   dos 2 projetos shippados a implementa; foi removida daqui por não bater
-   com o código real). O componente TSX já faz o early-return equivalente em
-   JS, então os dois guards juntos garantem zero custo de CPU sob motion
-   reduzido, sem depender de largura de tela. */
+/* Desativa o campo quando o utilizador prefere movimento reduzido. */
 @media (prefers-reduced-motion: reduce) {
   .particle-stage {
     display: none;

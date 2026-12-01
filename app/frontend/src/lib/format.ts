@@ -50,6 +50,59 @@ export function makeEvent(
   };
 }
 
+export function rebaseAuditEvents(events: AuditEvent[], before: string, after: string): AuditEvent[] {
+  if (before === after) return events;
+  const positions = linePositionMap(before, after);
+  return events.map((event) => {
+    const previousLines = event.anchorLines?.length
+      ? event.anchorLines
+      : event.anchorLine ? [event.anchorLine] : [];
+    const anchorLines = [...new Set(previousLines
+      .map((line) => positions.get(line))
+      .filter((line): line is number => line !== undefined))];
+    const anchorLine = event.anchorLine === null
+      ? anchorLines[0] ?? null
+      : positions.get(event.anchorLine) ?? anchorLines[0] ?? null;
+    return { ...event, anchorLine, anchorLines };
+  });
+}
+
+function linePositionMap(before: string, after: string): Map<number, number> {
+  const positions = new Map<number, number>();
+  let beforeLine = 1;
+  let afterLine = 1;
+  let removed: { start: number; count: number } | null = null;
+  const lineCount = (value: string) => value.split("\n").length - (value.endsWith("\n") ? 1 : 0);
+
+  for (const part of diffLines(before, after)) {
+    const count = lineCount(part.value);
+    if (part.removed) {
+      removed = { start: beforeLine, count };
+      beforeLine += count;
+      continue;
+    }
+    if (part.added) {
+      if (removed) {
+        const paired = Math.min(removed.count, count);
+        for (let offset = 0; offset < paired; offset += 1) {
+          positions.set(removed.start + offset, afterLine + offset);
+        }
+        removed = null;
+      }
+      afterLine += count;
+      continue;
+    }
+
+    removed = null;
+    for (let offset = 0; offset < count; offset += 1) {
+      positions.set(beforeLine + offset, afterLine + offset);
+    }
+    beforeLine += count;
+    afterLine += count;
+  }
+  return positions;
+}
+
 function changedMarkdownLines(before: string, after: string): number[] {
   if (before === after) return [];
   let line = 1;

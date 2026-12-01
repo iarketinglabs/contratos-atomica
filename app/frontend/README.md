@@ -22,7 +22,7 @@ O `base: "./"` do Vite permite servir os artefactos em um caminho de projeto do 
 
 Após a autenticação, o navegador deriva uma chave AES-256-GCM a partir da palavra-passe introduzida, usando PBKDF2 com SHA-256 e 600.000 iterações. O salt de derivação é público e versionado em `src/lib/crypto.ts`, para que contas autorizadas com a mesma palavra-passe partilhada consigam abrir a mesma biblioteca. Cada gravação usa um IV aleatório de 96 bits.
 
-A chave `CryptoKey` permanece apenas em memória. Se a sessão Supabase for restaurada após atualizar a página, a interface pede novamente a palavra-passe para derivar a chave. O SDK pode manter o token da sessão Supabase; a aplicação não guarda a palavra-passe nem a chave de cifragem em `localStorage` ou `sessionStorage`.
+A chave `CryptoKey`, a sessão Supabase e os tokens ficam apenas em memória. GitHub Pages usa a mesma origem para vários projetos hospedados em caminhos diferentes; guardar o token em `localStorage` permitiria que outro projeto na mesma origem o lesse. Por isso, a interface pede novo login após atualizar ou fechar a página. A aplicação não guarda tokens, palavra-passe ou chave de cifragem em `localStorage` ou `sessionStorage`.
 
 O payload cifrado contém nome, descrição, tipo, estado, texto Markdown, autor, datas, versões, eventos e comparações antes/depois. A API recebe o ID opaco do documento e o envelope cifrado. O envelope tem esta forma:
 

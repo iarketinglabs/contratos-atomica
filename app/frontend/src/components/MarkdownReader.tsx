@@ -38,6 +38,36 @@ function textContent(value: ReactNode): string {
   return "";
 }
 
+function collectAnchoredDescendantLines(
+  value: ReactNode,
+  componentTypes: Set<unknown>,
+  events: AuditEvent[],
+  parentRange: LineRange | null,
+  lines = new Set<number>(),
+): Set<number> {
+  if (Array.isArray(value)) {
+    value.forEach((child) => collectAnchoredDescendantLines(child, componentTypes, events, parentRange, lines));
+    return lines;
+  }
+  if (!value || typeof value !== "object" || !("type" in value) || !("props" in value)) return lines;
+  const element = value as { type: unknown; props: { children?: ReactNode; node?: PositionedNode } };
+  const childRange = nodeRange(element.props.node);
+  if (parentRange && childRange && componentTypes.has(element.type)) {
+    const minLine = Math.max(parentRange.start, childRange.start);
+    const maxLine = Math.min(parentRange.end, childRange.end);
+    if (minLine <= maxLine) {
+      for (const event of events) {
+        const eventLines = event.anchorLines?.length ? event.anchorLines : event.anchorLine ? [event.anchorLine] : [];
+        eventLines.forEach((line) => {
+          if (line >= minLine && line <= maxLine) lines.add(line);
+        });
+      }
+    }
+  }
+  collectAnchoredDescendantLines(element.props.children, componentTypes, events, parentRange, lines);
+  return lines;
+}
+
 function classes(current: string | undefined, added: string | false): string {
   return [current, added || ""].filter(Boolean).join(" ");
 }
@@ -53,12 +83,10 @@ export default function MarkdownReader({ markdown, events, onOpenEvent }: Markdo
     return lines;
   }, [events]);
 
-  const affectedEvents = (range: LineRange | null, primaryOnly = false) => {
+  const affectedEvents = (range: LineRange | null) => {
     if (!range) return [];
     return events.filter((event) => {
-      const eventLines = primaryOnly
-        ? event.anchorLine ? [event.anchorLine] : []
-        : event.anchorLines?.length ? event.anchorLines : event.anchorLine ? [event.anchorLine] : [];
+      const eventLines = event.anchorLines?.length ? event.anchorLines : event.anchorLine ? [event.anchorLine] : [];
       return eventLines.some((line) => line >= range.start && line <= range.end);
     });
   };
@@ -71,15 +99,18 @@ export default function MarkdownReader({ markdown, events, onOpenEvent }: Markdo
     return false;
   };
 
-  const marker = (range: LineRange | null) => {
-    const anchoredEvents = affectedEvents(range, true);
-    if (!anchoredEvents.length) return null;
+  const marker = (range: LineRange | null, coveredLines: Set<number> = new Set()) => {
+    if (!range) return null;
     const eventsByAnchor = new Map<number, AuditEvent[]>();
-    for (const event of anchoredEvents) {
-      if (!event.anchorLine) continue;
-      const group = eventsByAnchor.get(event.anchorLine) ?? [];
+    for (const event of events) {
+      const eventLines = event.anchorLines?.length ? event.anchorLines : event.anchorLine ? [event.anchorLine] : [];
+      const line = eventLines
+        .filter((anchor) => anchor >= range.start && anchor <= range.end && !coveredLines.has(anchor))
+        .sort((left, right) => left - right)[0];
+      if (!line) continue;
+      const group = eventsByAnchor.get(line) ?? [];
       group.push(event);
-      eventsByAnchor.set(event.anchorLine, group);
+      eventsByAnchor.set(line, group);
     }
     return Array.from(eventsByAnchor.entries()).map(([line, lineEvents], index) => {
       const label = lineEvents.length === 1
@@ -91,7 +122,9 @@ export default function MarkdownReader({ markdown, events, onOpenEvent }: Markdo
           key={`${line}-${lineEvents[0].eventId}`}
           type="button"
           className="annotation-marker"
-          data-annotation-anchor={line}
+          data-annotation-event-ids={lineEvents.map((event) => event.eventId).join(" ")}
+          data-annotation-anchor={lineEvents.some((event) => event.anchorLine === line) ? line : undefined}
+          data-annotation-secondary-anchor={lineEvents.some((event) => event.anchorLine === line) ? undefined : line}
           aria-label={label}
           title={label}
           style={style}
@@ -106,6 +139,7 @@ export default function MarkdownReader({ markdown, events, onOpenEvent }: Markdo
   const headingId = (range: LineRange | null, children: ReactNode) =>
     (range && headingIds.get(range.start)) || headingSlug(textContent(children)) || "section";
 
+  const markerComponents = new Set<unknown>();
   const components: Components = {
     h1: ({ node, children, ...props }) => {
       const range = nodeRange(node);
@@ -159,15 +193,17 @@ export default function MarkdownReader({ markdown, events, onOpenEvent }: Markdo
     li: ({ node, children, ...props }) => {
       const range = nodeRange(node);
       const audited = isAudited(range);
+      const coveredLines = collectAnchoredDescendantLines(children, markerComponents, events, range);
       return <li {...props} data-source-line={range?.start} className={classes(props.className, audited && "markdown-audited")}>
-        {children}{marker(range)}
+        {children}{marker(range, coveredLines)}
       </li>;
     },
     blockquote: ({ node, children, ...props }) => {
       const range = nodeRange(node);
       const audited = isAudited(range);
+      const coveredLines = collectAnchoredDescendantLines(children, markerComponents, events, range);
       return <blockquote {...props} data-source-line={range?.start} className={classes(props.className, audited && "markdown-audited")}>
-        {children}
+        {children}{marker(range, coveredLines)}
       </blockquote>;
     },
     table: ({ node, children, ...props }) => {
@@ -206,9 +242,12 @@ export default function MarkdownReader({ markdown, events, onOpenEvent }: Markdo
     pre: ({ node, children, ...props }) => {
       const range = nodeRange(node);
       const audited = isAudited(range);
-      return <pre {...props} data-source-line={range?.start} className={classes(props.className, audited && "markdown-audited-code-block")}>
-        {children}{marker(range)}
-      </pre>;
+      return <div className="markdown-code-wrap" data-source-line={range?.start}>
+        <pre {...props} className={classes(props.className, audited && "markdown-audited-code-block")}>
+          {children}
+        </pre>
+        {marker(range)}
+      </div>;
     },
     code: ({ node, children, ...props }) => {
       const range = nodeRange(node);
@@ -218,6 +257,8 @@ export default function MarkdownReader({ markdown, events, onOpenEvent }: Markdo
       </code>;
     },
   };
+  [components.h1, components.h2, components.h3, components.h4, components.h5, components.h6, components.p, components.li, components.blockquote, components.pre, components.table]
+    .forEach((component) => markerComponents.add(component));
 
   return (
     <div className="markdown-body">

@@ -38,6 +38,7 @@ export interface PrivateDocument extends DocumentSnapshot {
 
 export interface AppDocument extends PrivateDocument {
   documentId: string;
+  revision: number;
   localOnly?: boolean;
 }
 
@@ -56,6 +57,7 @@ export interface EncryptedPayload {
 
 export interface EncryptedDocumentRecord {
   documentId: string;
+  revision: number;
   encryptedPayload: EncryptedPayload;
 }
 
@@ -75,6 +77,7 @@ export interface ApiHistoryResponse {
 export interface ApiSaveResponse {
   documentId: string;
   versionId?: string;
+  revision: number;
 }
 
 export interface OutlineHeading {
