@@ -1,0 +1,31 @@
+{
+    "name":  "contratos-atomica-frontend",
+    "private":  true,
+    "version":  "0.1.0",
+    "type":  "module",
+    "scripts":  {
+                    "dev":  "vite",
+                    "typecheck":  "tsc --noEmit",
+                    "build":  "vite build",
+                    "preview":  "vite preview",
+                    "seed:check":  "node scripts/seed-initial.mjs --check",
+                    "seed:initial":  "node --env-file=.env.local scripts/seed-initial.mjs"
+                },
+    "dependencies":  {
+                         "@supabase/supabase-js":  "^2.57.4",
+                         "diff":  "^8.0.2",
+                         "lucide-react":  "^0.468.0",
+                         "mammoth":  "^1.9.0",
+                         "react":  "^19.1.0",
+                         "react-dom":  "^19.1.0",
+                         "react-markdown":  "^10.1.0",
+                         "remark-gfm":  "^4.0.1"
+                     },
+    "devDependencies":  {
+                            "@types/react":  "^19.0.0",
+                            "@types/react-dom":  "^19.0.0",
+                            "@vitejs/plugin-react":  "^4.4.1",
+                            "typescript":  "~5.8.3",
+                            "vite":  "^6.3.5"
+                        }
+}
