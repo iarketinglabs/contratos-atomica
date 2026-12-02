@@ -355,11 +355,12 @@ async function main() {
     return;
   }
 
-  const password = process.env.CONTRATOS_ATOMICA_SENHA;
+  const password1 = process.env.CONTRATOS_ATOMICA_SENHA1;
+  const password2 = process.env.CONTRATOS_ATOMICA_SENHA2;
   const supabaseUrl = process.env.VITE_SUPABASE_URL;
   const publishableKey = process.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-  if (!password || password.length < 32) {
-    throw new Error("Defina CONTRATOS_ATOMICA_SENHA com uma palavra-passe aleatória de pelo menos 32 caracteres, sem a colocar no Git.");
+  if (!password1 || !password2 || password1 !== password2) {
+    throw new Error("Defina CONTRATOS_ATOMICA_SENHA1 e CONTRATOS_ATOMICA_SENHA2 com o mesmo valor, sem os colocar no Git.");
   }
   if (!supabaseUrl || !publishableKey) {
     throw new Error("Defina VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY no ambiente local.");
@@ -370,7 +371,7 @@ async function main() {
   });
   const { data: sessionData, error: loginError } = await supabase.auth.signInWithPassword({
     email: loginList[0].email,
-    password,
+    password: password1,
   });
   if (loginError || !sessionData.session) {
     throw new Error("Não foi possível autenticar a conta de importação. Confirme a conta e a palavra-passe.");
@@ -387,7 +388,7 @@ async function main() {
     let imported = 0;
     for (const document of documents) {
       if (existingIds.has(document.documentId)) continue;
-      const encryptedPayload = encryptPayload(document.payload, password);
+      const encryptedPayload = encryptPayload(document.payload, password1);
       const { error } = await supabase.functions.invoke("contratos-atomica-api", {
         body: { action: "save", documentId: document.documentId, encryptedPayload, expectedRevision: 0 },
       });

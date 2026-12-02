@@ -19,7 +19,7 @@ Aplicacao privada de revisao de contratos, publicada como frontend estatico no G
 - AES-GCM no cliente; a chave e derivada no navegador a partir da senha digitada, via PBKDF2. Documentos, metadados e comparacoes ficam cifrados antes de deixar o navegador.
 - Tabelas `contratos_atomica_*` com RLS habilitada e sem policies/grants para `anon`/`authenticated`. A Edge Function valida Auth, allowlist e opera com service role apenas no servidor.
 - Saves criam snapshot imutavel de versao. Eventos iniciais e cada edicao persistida ficam ligados ao documento.
-- `CONTRATOS_ATOMICA_LOGIN` contem os dois logins permitidos e `CONTRATOS_ATOMICA_SENHA` e a senha compartilhada escolhida. Nenhum valor secreto entra no Git ou no bundle.
+- `CONTRATOS_ATOMICA_LOGIN` contem os dois logins permitidos e `CONTRATOS_ATOMICA_SENHA1`/`CONTRATOS_ATOMICA_SENHA2` guardam a mesma senha compartilhada escolhida. Nenhum valor secreto entra no Git ou no bundle.
 
 ## Tarefas
 

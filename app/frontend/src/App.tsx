@@ -293,10 +293,9 @@ function AuthPage({
                 onChange={(event) => onPasswordChange(event.target.value)}
                 placeholder="••••••••••••"
                 required
-                minLength={32}
               />
               <span className="field-helper">
-                {isUnlock ? "32 caracteres ou mais; usada apenas em memória para abrir o conteúdo cifrado." : "Use 32 caracteres ou mais. A palavra-passe não é guardada pela aplicação."}
+                {isUnlock ? "Usada apenas em memória para abrir o conteúdo cifrado." : "A palavra-passe não é guardada pela aplicação."}
               </span>
             </label>
             {message && <div className="form-alert" role="alert">{message}</div>}
